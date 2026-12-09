@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "自动计划模式",
-    "description": "每一条用户消息都自动进入计划模式，并在输入框工具栏提供开关。",
+    "description": "每条消息自动进入计划模式，工具栏可按会话开关。",
     "detail": "docs/DETAIL.md"
   }
 }
