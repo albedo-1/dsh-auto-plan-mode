@@ -43,11 +43,19 @@ Optional: if you also run the WeCom remote-approval plugin, enabling remote appr
 - `engines.dsh: >=0.2.1-alpha.1`. This is the version the plugin was built and tested against; no other DSH release has been verified.
 - `react >=18.2.0` as a peer dependency, supplied by the host client.
 
+## The DSH plan-mode state divergence
+
+DSH 0.2's plan mode keeps two states. The UI reads the folded session log; the plan guidance in the system prompt and the `exit_plan_mode` admission read an in-memory verdict that `set()` only commits to the log at the next accepted pre-step.
+
+When a plan is approved and the turn ends immediately afterwards, that commit never happens. The log keeps saying "active", the model gets no plan guidance, and anything that trusts the log concludes nothing is wrong. Toggling the plan chip twice restores it, so the failure looks random.
+
+This plugin works around that instead of patching DSH: whenever it arms a turn, and again between turns when the log already reads active, it runs the shipped `/plan` command. The command's handler holds the service the plugin cannot reach — `planMode` is composed inside the Agent preset's isolate scope, so none of the contexts this plugin can see expose it, while `commands` is a root service. The command is a no-op when the two states agree: no log entry, no narration.
+
 ## Known limitations
 
 - Plan mode is soft guidance. It constrains the model through the system prompt but does not restrict which tools are available. Combine it with the sandbox mode and approval policy for real restrictions.
 - A message sent while a turn is running (steering) does not re-enter plan mode. Only messages that open a new turn do, including a follow-up sent right after you approved a plan.
-- Official plan mode keeps two states: the UI reads the folded session log, while the model's plan guidance follows an in-memory exit intent that is written to the log only at the next accepted pre-step. The plugin runs the shipped `/plan` command when it arms a turn and again between turns, which flattens that divergence; when the two states agree, this is a no-op that writes no log entry and shows no text. If you still see the plan chip lit with no plan guidance, type `/plan` in that conversation or toggle the plan chip off and on.
+- After a plan approval that ends the turn, the plan chip can stay lit while the model receives no plan guidance. The plugin collapses that divergence on its own; if you still see it, type `/plan` in that conversation or toggle the plan chip off and on. Details: [The DSH plan-mode state divergence](#the-dsh-plan-mode-state-divergence).
 
 ## Uninstall
 
