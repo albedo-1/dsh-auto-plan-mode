@@ -1,0 +1,7 @@
+# dsh-auto-plan-mode bundle patch
+#
+# The row id doubles as the settings namespace: the Client half binds it through
+# ctx.configForms.get('dsh-auto-plan-mode') to read and write the `enabled` switch.
+- insert:
+    - id: dsh-auto-plan-mode
+      name: 'dsh-auto-plan-mode'

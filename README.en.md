@@ -1,0 +1,56 @@
+# dsh-auto-plan-mode
+
+A DSH plugin that starts every new turn in plan mode, automatically.
+
+DSH 0.2 ships plan mode: the model explores and designs first, hands the plan to you through `exit_plan_mode`, and only executes after you approve. Entering it is manual: you click the plan chip or type `/plan`. The one comparable community plugin, `dsh-plan-switch`, is a one-click `/plan` toggle and is no longer maintained. This plugin does the toggle for you: every human message that opens a new turn begins in the official plan mode, no click, no reminder.
+
+![The Auto plan chip in the composer toolbar](docs/composer.png)
+
+## Install
+
+Install this directory through the plugin manager of a DSH that is already running:
+
+- `plugin_manager` → `install_bundle`, with `target` set to this directory's absolute path, or
+- the **Plugins** page → **Add plugin**, selecting this directory.
+
+Reload the page. The **Auto plan** chip appears on the left of the composer toolbar, after the permission and plan chips.
+
+## What it does
+
+When a message that opens a new turn arrives, the plugin writes the official `plan/mode { active: true }` session event before that turn's first request is assembled. This is the event the `/plan` command logs, so the turn starts with the plan guidance in its system prompt and with `exit_plan_mode` available.
+
+Two hooks cover both delivery paths:
+
+- `agent/inbox/inserted`: the message arrived while the agent was idle.
+- `agent/inbox/claimed`: the message was queued while the previous turn was still running. The driver drains that queue itself and opens the next turn without a second `inserted`, so this hook is the only one that sees it.
+
+**Triggers:** human prompts (`source.kind === 'user'`) and retries (`source.kind === 'retry'`). A retry is you re-sending your own request, so it arms a turn like any other message.
+
+**Does not trigger:** goal rounds (`kind: 'goal'`), scheduled tasks (`kind: 'schedule'`), messages injected by plugins, and steering sent while a turn is running. Subagent sessions are skipped entirely: a subagent cannot complete a plan approval and would stall.
+
+Approving a plan ends plan mode for that task, not for the conversation. The next message opens a new plan.
+
+## The switch
+
+The chip opens a panel above the composer; the panel holds the switch. Turning it off stops automatic entry and also leaves plan mode for the current conversation, so the plan chip goes out. Other conversations are unaffected.
+
+The switch is per conversation and saved in the profile at `plugin-state/dsh-auto-plan-mode/switch-state.json`, so it survives a restart. A conversation that never chose a value follows the default set in **Settings → Plugins → Auto plan mode**. A new conversation has no toolbar before the first message, so change the default there if you want the very first message to skip plan mode.
+
+Optional: if you also run the WeCom remote-approval plugin, enabling remote approval stands this switch down for that conversation and disabling it restores the switch; a switch you turned off by hand is never overridden. That plugin is not part of this repository.
+
+## Compatibility
+
+- `engines.dsh: >=0.2.1-alpha.1`. This is the version the plugin was built and tested against; no other DSH release has been verified.
+- `react >=18.2.0` as a peer dependency, supplied by the host client.
+
+## Known limitations
+
+- Plan mode is soft guidance. It constrains the model through the system prompt but does not restrict which tools are available. Combine it with the sandbox mode and approval policy for real restrictions.
+- A message sent while a turn is running (steering) does not re-enter plan mode. Only messages that open a new turn do, including a follow-up sent right after you approved a plan.
+- Official plan mode keeps two states: the UI reads the folded session log, while the model's plan guidance follows an in-memory exit intent that is written to the log only at the next accepted pre-step. The plugin runs the shipped `/plan` command when it arms a turn and again between turns, which flattens that divergence; when the two states agree, this is a no-op that writes no log entry and shows no text. If you still see the plan chip lit with no plan guidance, type `/plan` in that conversation or toggle the plan chip off and on.
+
+## Uninstall
+
+`plugin_manager` → `remove_bundle`. The switch entries disappear with the bundle; manual plan mode and `/plan` keep working.
+
+Design notes (the hook choice, the two-state repair, and why a `/plan` command instead of the service) are in [docs/DETAIL.md](docs/DETAIL.md) (Chinese).

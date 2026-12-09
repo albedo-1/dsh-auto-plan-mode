@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Auto plan mode",
+    "description": "Enters plan mode automatically for every user message, with a switch in the composer toolbar.",
+    "detail": "docs/DETAIL.md"
+  }
+}

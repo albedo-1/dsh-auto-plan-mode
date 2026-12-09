@@ -1,0 +1,6 @@
+# Runtime state this plugin writes next to its own code
+switch-state.json
+plan-trace.jsonl
+
+# Local backups: they belong in the session scratch directory, never here
+*.bak-*
