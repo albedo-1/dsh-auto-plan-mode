@@ -8,7 +8,13 @@ DSH 0.2 ships plan mode: the model explores and designs first, hands the plan to
 
 ## Install
 
-Install this directory through the plugin manager of a DSH that is already running:
+Two ways, either is fine.
+
+**From npm** (published as `dsh-auto-plan-mode`, currently 0.2.0):
+
+- `plugin_manager` → `install_bundle` with `target` set to `dsh-auto-plan-mode`.
+
+**From a local checkout**:
 
 - `plugin_manager` → `install_bundle`, with `target` set to this directory's absolute path, or
 - the **Plugins** page → **Add plugin**, selecting this directory.

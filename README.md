@@ -8,7 +8,13 @@ DSH 插件：每条开启新回合的用户消息自动进入计划模式，开�
 
 ## 安装
 
-在本机已安装的 DSH 里，用插件管理器安装本目录：
+两种方式任选其一。
+
+**从 npm**（已发布为 `dsh-auto-plan-mode`，当前版本 0.2.0）：
+
+- `plugin_manager` → `install_bundle`，`target` 填 `dsh-auto-plan-mode`。
+
+**从本地目录**：
 
 - `plugin_manager` → `install_bundle`，`target` 指向本目录的绝对路径；
 - 或在「插件」页面用「添加插件」选择本目录。
