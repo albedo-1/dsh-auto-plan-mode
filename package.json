@@ -1,7 +1,6 @@
 {
   "name": "dsh-auto-plan-mode",
   "version": "0.2.0",
-  "private": true,
   "type": "module",
   "description": "Enter plan mode automatically for every user message, with a switch in the composer toolbar.",
   "license": "MIT",
