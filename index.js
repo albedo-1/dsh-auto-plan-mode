@@ -529,7 +529,10 @@ export function apply(ctx, config) {
     const registry = ctx.get('sessionProjections')
     if (registry === undefined || registry === null || typeof registry.snapshot !== 'function') return undefined
     try {
-      const snapshot = registry.snapshot(agent.session)
+      // Only the `plan` unit is folded. A bare snapshot folds every
+      // client-visible unit, so one unrelated unit that throws while folding an
+      // old or damaged entry would take automatic plan mode down for good.
+      const snapshot = registry.snapshot(agent.session, ['plan'])
       const view = snapshot?.values?.plan
       return view !== undefined && view !== null && typeof view === 'object' ? view : undefined
     } catch (error) {
@@ -602,12 +605,11 @@ export function apply(ctx, config) {
     }
     Promise.resolve(pending).then(
       (value) => {
-        const summary = describeCommandResult(value)
-        // A `noop` verdict means both state sources already agreed, which is
-        // the normal case: recording it would add a line to every prompt and
-        // drown the repairs this trace exists to show.
-        if (summary === 'noop') return
-        trace({ session: key, outcome: 'command-ok', value: summary })
+        // Every success verdict settles with the same wording, so the text
+        // cannot tell `noop` from `queued`. This call is only made when the fold
+        // shows an unsettled selection, which is rare enough that recording it
+        // is the point rather than noise.
+        trace({ session: key, outcome: 'command-ok', value: describeCommandResult(value) })
       },
       (error) => {
         trace({ session: key, outcome: 'command-rejected', detail: describeCommandResult(error) })
@@ -622,10 +624,15 @@ export function apply(ctx, config) {
    */
   const describeCommandResult = (value) => {
     let subject = value
-    // The session controller answers with an envelope; the verdict is its
-    // `value`. Unwrapping it keeps the `noop` check above meaningful.
-    if (subject !== null && typeof subject === 'object' && subject.ok !== false && 'value' in subject) {
-      subject = subject.value
+    // `commands.execute` settles as `{ commandId, result: { kind, text } }`, so
+    // the verdict is `result.text`. An older envelope put it in `value`.
+    if (subject !== null && typeof subject === 'object') {
+      const settled = subject.result
+      if (settled !== null && typeof settled === 'object' && typeof settled.text === 'string') {
+        subject = settled.text
+      } else if (subject.ok !== false && 'value' in subject) {
+        subject = subject.value
+      }
     }
     let text
     if (typeof subject === 'string') text = subject
@@ -713,36 +720,25 @@ export function apply(ctx, config) {
       return
     }
     if (view.active === true) {
-      // A projection that reads `pending: true` while already active means a
-      // /plan selection never settled. Logging the event collapses it, and a
-      // log-only event renders nothing in the conversation.
-      if (view.pending === true) {
-        try {
-          session.append('plan/mode', { active: true })
-          trace({ session: key, through, outcome: 'stale-pending-cleared' })
-        } catch (error) {
-          trace({ session: key, through, outcome: 'stale-pending-error', detail: String(error) })
-        }
-      }
-      // The log says active, but the model's guidance follows the service's
-      // in-memory intent, which can be a stale "off" that never reached the
-      // log. Running `/plan` folds that intent away, and it is a no-op (no log
-      // write, no narration) whenever the two sources already agree.
+      // Already armed: nothing to log. The one case worth acting on is a
+      // selection that never settled. `pending` means a `/plan` run left a
+      // wanted value that no accepted pre-step committed, so the fold and the
+      // service disagree. Appending the event collapses the fold; the service
+      // keeps its verdict in memory, where only the shipped command reaches it.
       //
-      // Two guards, both about timing. Inside a turn the command is skipped: a
-      // selection could not reach the open request, and it would re-enter plan
-      // mode right after the user approved a plan. When the turn boundary
-      // cannot be read at all, "between turns" cannot be told apart from
-      // "mid-turn", so the command is skipped as well.
-      if (allowOpenTurn !== true) {
-        const openTurnStart = openTurnStartOf(agent)
-        if (openTurnStart === undefined) {
-          warnOnce('turn boundary unavailable',
-            'the turn boundary projection is not registered, so automatic plan mode cannot tell whether a turn is open')
-        } else if (openTurnStart === null) {
-          reselectPlanOn(agent, key)
-        }
+      // This is the only place the command runs. Doing it on every prompt used
+      // to write a `command/run` + `command/done` pair into the session log for
+      // each message, because the command layer records a run before the
+      // handler decides anything.
+      if (view.pending !== true) return
+      try {
+        session.append('plan/mode', { active: true })
+        trace({ session: key, through, outcome: 'stale-pending-cleared' })
+      } catch (error) {
+        trace({ session: key, through, outcome: 'stale-pending-error', detail: String(error) })
+        return
       }
+      reselectPlanOn(agent, key)
       return
     }
     if (allowOpenTurn !== true) {
@@ -761,13 +757,10 @@ export function apply(ctx, config) {
       // A narration left over from a `/plan off` a moment ago claims the
       // opposite of the state just written; drop it before the turn reads it.
       dropStaleNarration(agent, key)
-      // Logging the event only fixes the folded view. The model's guidance
-      // follows the service's in-memory verdict, which is still `false` after an
-      // approved plan ran to completion — so the first turn after a plan is
-      // approved would arm the log and still reach the model with no plan
-      // guidance. Running the command collapses that too, and it is a no-op (no
-      // extra log write, no narration) whenever the two already agree.
-      reselectPlanOn(agent, key)
+      // No command here: the appended event moves both readers. The service
+      // derives its committed state from this same projection, so logging the
+      // event is enough to arm this turn — and running `/plan` would add a
+      // visible command pair to the log for no gain.
     } catch (error) {
       trace({ session: key, through, outcome: 'append-error', detail: String(error) })
       // Keyed per Session: one stuck conversation must not hide the failure for

@@ -10,7 +10,7 @@ DSH 插件：每条开启新回合的用户消息自动进入计划模式，开�
 
 两种方式任选其一。
 
-**从 npm**（已发布为 `dsh-auto-plan-mode`，当前版本 0.2.0）：
+**从 npm**（已发布为 `dsh-auto-plan-mode`，当前版本 0.2.1）：
 
 - `plugin_manager` → `install_bundle`，`target` 填 `dsh-auto-plan-mode`。
 
@@ -44,7 +44,7 @@ DSH 插件：每条开启新回合的用户消息自动进入计划模式，开�
 - 支持与其它插件联动：对方开启自己的确认层时可以让本会话退出自动计划，关闭时自动恢复；你手动关掉的不受影响。接口见下一节。
 - 开关按会话保存在 profile 的 `plugin-state\dsh-auto-plan-mode\switch-state.json`（插件目录里的旧 `switch-state.json` 首次加载时自动迁移）。
 - 不在会话里时，也可以从 `设置 → 插件 → 自动计划模式` 改新会话的默认值。
-- 每回合开始前会走一次官方 `/plan` 命令确认模型侧的计划状态：两份状态一致时它是空操作（不写会话日志、不显示任何文字），不一致时才提交。原因见下一节。
+- 只有折叠视图显示「有一次 `/plan` 选择没有落定」（`pending` 为真）时，才执行一次官方 `/plan` 命令把它压平。正常情况一条命令都不执行，也不往会话日志写东西。原因见下一节。
 
 ## 与其它插件联动
 
@@ -56,13 +56,17 @@ DSH 插件：每条开启新回合的用户消息自动进入计划模式，开�
 | `POST /set`，body `{"session":"<id>","enabled":false,"reason":"linked"}` | 改开关；`reason` 填 `linked` 表示这是联动写入的，省略则记为手动 |
 | `POST /set`，body `{"session":"<id>","action":"restore-linked"}` | 只撤销联动写入的关闭状态；用户手动关掉的不受影响 |
 
-反向通知由本插件发起：在插件设置里填 `interopNotifyPort`，某个会话开启自动计划时它会向该端口 `POST {"session":"<id>","enabled":false,"wecom":false}`。**不填就完全不发任何请求**，没装对应插件的环境不会被打扰。
+反向通知由本插件发起：在插件设置里填 `interopNotifyPort`，当**联动方通过 `POST /set` 把某个会话的开关打开**时，本插件向该端口发一次 `POST {"session":"s:<id>","enabled":false,"wecom":false}`；`session` 带内部前缀 `s:`，与 `switch-state.json` 里的键一致。**不填就完全不发任何请求**。会话只是走默认值（开启）时不会触发这条通知。
 
 ## DSH 计划模式的两份状态
 
 官方计划模式有两份状态：界面读折叠后的会话日志，而系统提示里的计划指引读进程内存中一个尚未落盘的退出意图。`exit_plan_mode` 批准后，退出意图要等下一个被接受的 pre-step 才写进日志，回合若立即结束就会漏掉——日志说"开着"、模型却没有计划指引，而插件看到日志是 `true` 便不再动作。把「计划」胶囊点两下能恢复，所以这个故障看起来像是随机的。
 
-本插件不去改 DSH，而是绕开它：在**自动进入计划模式时**执行一次官方 `/plan` 命令，另外在**回合之间**（此时日志已显示处于计划模式）再补一次，把悬挂意图压平。之所以用命令而不是直接调服务：`planMode` 服务在 Agent preset 的 isolate 子作用域里，`ctx.root` / `agent.scope.ctx` / 插件 ctx / `agent.ctx` 四个入口实测都不可见，而 `commands` 是 root 服务，`/plan` 的 handler 里就持有 `set()`。两份状态本来就一致时它是空操作：不写日志、不显示文字。
+本插件不去改 DSH，而是绕开它：只在折叠视图出现 `pending`（有一次 `/plan` 选择没有落定）时，执行一次官方 `/plan` 命令把悬挂意图压平。之所以用命令而不是直接调服务：`planMode` 服务在 Agent preset 的 isolate 子作用域里，`ctx.root` / `agent.scope.ctx` / 插件 ctx / `agent.ctx` 四个入口实测都不可见，而 `commands` 是 root 服务，`/plan` 的 handler 里就持有 `set()`。
+
+代价是命令层在调 handler 之前必然写 `command/run`、之后写 `command/done`，所以**只要执行就一定在会话日志里留两条事件**。因此本插件不再每条消息都执行——正常情况一条都不执行。
+
+残留情形：批准计划后若该回合立刻结束，服务侧会留下一个未落盘的「退出」意图，紧接着的那一条消息可能拿不到计划指引。该回合的 pre-step 会把日志改回 `false`，再下一条消息即恢复正常。
 
 万一仍遇到「计划胶囊亮着却没有计划约束」，在输入框输入 `/plan` 回车，或点「计划」胶囊退出再点回来即可恢复。
 

@@ -1,26 +1,46 @@
-# Changelog
+# 更新日志
 
-All notable changes to this project are documented here.
+本项目的所有重要变更都记录在这里。
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [0.2.1] - 2026-12-12
+
+### 移除
+
+- 移除写死的本机通知端口（遗留的调试用联动接口），不再固定向 `127.0.0.1:28601` 发请求。
+
+### 新增
+
+- 配置项 `interopNotifyPort`：联动通知端口改为可配置，不配置则不发送任何请求。
+- 文档补充 npm 安装方式，以及互操作接口（`GET /state`、`POST /set`、`restore-linked`）。
+
+### 修复
+
+- 每条消息触发多次 `/plan` 命令、每次都往会话日志写事件：改为只在折叠视图存在未落定的选择（`pending`）时执行一次，正常情况不执行。
+- 排队消息路径跳过状态压平，可能出现日志显示已开启而模型拿不到计划指引。
+- 读取计划状态时只折叠 `plan` 投影单元，避免无关单元出错导致自动计划永久失效。
+- 客户端请求补超时与写入代际保护：宿主无响应时开关不再永久卡在禁用态，慢轮询也不会覆盖刚写入的值。
+- 状态来源标记 `wecom` 更名为 `linked`，旧值仍可读取；出站报文保留 `wecom` 字段以兼容旧伙伴。
+- 修正文档中与实现不符的描述（`/plan` 的日志写入、缺少 schemastery 时的表现、出站报文格式）。
 
 ## [0.2.0] - 2026-12-09
 
-### Fixed
+### 修复
 
-- Automatic plan mode stopped working after a long conversation. Turning the switch off and on again made the client run `/plan off`, which queues a "switched back to the default mode" narration; arming right after that left the armed state and the queued message contradicting each other, and the model followed the narration. Arming now drops that pending narration before the turn reads it.
-- Messages sent while a turn was running never armed plan mode. The driver drains that queue itself and opens the next turn without another `agent/inbox/inserted`, so no hook saw it. Added an `agent/inbox/claimed` hook, which fires inside the pre-step before tools are resolved and the prompt is assembled.
-- A retry is now treated as a human message (`source.kind === 'retry'`): re-sending your own request arms a turn like a first send.
-- The plan chip could be lit while the model had no plan guidance. The two official states diverge after a plan approval that ends the turn, and the plugin used to skip the conversation because the log already said "active". Instead of reaching for the `planMode` service, which lives in the Agent preset's isolate scope and is invisible from every context entry, the plugin now runs the shipped `/plan` command when it arms a turn and again between turns to flatten the dangling intent. It is a no-op when the states already agree.
+- 长对话之后自动计划模式失效。关掉开关再打开会让客户端执行 `/plan off`，排队一条「已切回默认模式」的提示；紧接着武装，武装状态与这条提示互相矛盾，模型改按提示行事。现在武装时会先移除这条待发提示。
+- 回合运行期间发送的消息从不触发武装。驱动自己排空该队列并在下一次 pre-step 打开回合，不会再发一次 `agent/inbox/inserted`，没有钩子能看到它。新增 `agent/inbox/claimed` 钩子。
+- 重试按人类消息处理（`source.kind === 'retry'`），重新发送自己的请求也会武装回合。
+- 「计划」胶囊亮着而模型没有计划指引：官方计划模式有两份状态，一次计划批准结束回合后会分叉。插件不去碰 `planMode` 服务（它位于 Agent preset 的子作用域，任何可见的 ctx 都拿不到），改为执行官方 `/plan` 命令压平悬挂的意图。
 
-### Changed
+### 变更
 
-- Per-conversation switch state moved into the profile at `plugin-state/dsh-auto-plan-mode/switch-state.json`. The old file next to the plugin is migrated once, on first load.
-- The diagnostic trace is quieter: a `/plan` run that reports `noop` is no longer recorded, so the repairs the trace exists for stay visible.
-- The `armedTurn` ledger is bounded at 500 entries, pruned to 250. A conversation whose entry was dropped simply arms its next turn again.
+- 按会话的开关状态迁到 profile 的 `plugin-state/dsh-auto-plan-mode/switch-state.json`，插件目录里的旧文件首次加载时自动迁移。
+- 诊断日志更安静：只记录状态变化与异常。
+- `armedTurn` 记录上限 500 条，超出裁到 250 条；被裁掉的会话下个回合重新武装。
 
 ## [0.1.0] - 2026-12-09
 
-### Added
+### 新增
 
-- First usable release: every human message that opens a new turn enters the official plan mode before its first request, with a per-conversation switch in the composer toolbar.
+- 首个可用版本：每条开启新回合的用户消息都会在该回合的第一个请求之前进入官方计划模式，输入框工具栏提供按会话的开关。

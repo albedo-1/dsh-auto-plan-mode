@@ -1,7 +1,9 @@
 # dsh-auto-plan-mode bundle patch
 #
-# The row id doubles as the settings namespace: the Client half binds it through
-# ctx.configForms.get('dsh-auto-plan-mode') to read and write the `enabled` switch.
+# The row id doubles as the settings namespace for the Host-side `Config`
+# (`enabled` is the default for a conversation that never chose a value;
+# `interopNotifyPort` is the optional partner port). The Client half never reads
+# the config: it talks to the Host's loopback state service instead.
 - insert:
     - id: dsh-auto-plan-mode
       name: 'dsh-auto-plan-mode'

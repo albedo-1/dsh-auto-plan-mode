@@ -10,7 +10,7 @@ DSH 0.2 ships plan mode: the model explores and designs first, hands the plan to
 
 Two ways, either is fine.
 
-**From npm** (published as `dsh-auto-plan-mode`, currently 0.2.0):
+**From npm** (published as `dsh-auto-plan-mode`, currently 0.2.1):
 
 - `plugin_manager` → `install_bundle` with `target` set to `dsh-auto-plan-mode`.
 
@@ -54,7 +54,7 @@ The plugin serves a small loopback API on `127.0.0.1:28602`, so another plugin c
 | `POST /set` with `{"session":"<id>","enabled":false,"reason":"linked"}` | Change the switch; `reason: "linked"` marks it as written by a partner, omitted means the user |
 | `POST /set` with `{"session":"<id>","action":"restore-linked"}` | Undo only a partner-written off state; a switch the user turned off survives |
 
-The reverse notification is started here: set `interopNotifyPort` in the plugin settings and arming automatic plan mode POSTs `{"session":"<id>","enabled":false,"wecom":false}` to that port. **Leave it unset and no request is ever made**, so an installation without a partner is never disturbed.
+The reverse notification is started here: set `interopNotifyPort` in the plugin settings, and when **a partner turns a conversation's switch on through `POST /set`** the plugin POSTs `{"session":"s:<id>","enabled":false,"wecom":false}` to that port (`session` carries the internal `s:` prefix used by `switch-state.json`). **Leave it unset and no request is ever made.** A conversation that merely follows the default (on) never triggers it.
 
 ## Compatibility
 
@@ -67,7 +67,11 @@ DSH 0.2's plan mode keeps two states. The UI reads the folded session log; the p
 
 When a plan is approved and the turn ends immediately afterwards, that commit never happens. The log keeps saying "active", the model gets no plan guidance, and anything that trusts the log concludes nothing is wrong. Toggling the plan chip twice restores it, so the failure looks random.
 
-This plugin works around that instead of patching DSH: whenever it arms a turn, and again between turns when the log already reads active, it runs the shipped `/plan` command. The command's handler holds the service the plugin cannot reach — `planMode` is composed inside the Agent preset's isolate scope, so none of the contexts this plugin can see expose it, while `commands` is a root service. The command is a no-op when the two states agree: no log entry, no narration.
+This plugin works around that instead of patching DSH: when the folded view reports `pending` — a `/plan` selection that never settled — it runs the shipped `/plan` command once to collapse it. The command's handler holds the service the plugin cannot reach: `planMode` is composed inside the Agent preset's isolate scope, so none of the contexts this plugin can see expose it, while `commands` is a root service.
+
+The cost is that the command layer records a `command/run` before the handler runs and a `command/done` afterwards, so a run always leaves two events in the session log. That is why the plugin no longer runs it on every prompt — in the normal case it runs none.
+
+Residual case: if a turn ends immediately after a plan is approved, the service keeps an uncommitted "exit" intent and the very next message may arrive without plan guidance. That turn's pre-step writes the log back to `false`, and the message after it recovers.
 
 ## Known limitations
 

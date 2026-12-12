@@ -196,17 +196,35 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Bumped per Session on every write, so a late poll cannot undo a click. */
+    const writeEpoch = new Map()
+
+    /**
+     * A bounded wait for both requests.
+     *
+     * Without it a Host that accepts the connection but never answers leaves the
+     * panel `busy` forever: the row stays disabled until the page is reloaded.
+     */
+    const timeoutSignal = () => (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(5000)
+      : undefined)
+
     /**
      * Pull one Session's value from the Host.
      * @param sessionId the Session to refresh.
      */
     async function refreshSession(sessionId) {
       if (sessionId === undefined || sessionId === null) return
+      const epoch = writeEpoch.get(sessionId) ?? 0
       try {
-        const response = await fetch(STATE_BASE + '/state?session=' + encodeURIComponent(String(sessionId)))
+        const response = await fetch(STATE_BASE + '/state?session=' + encodeURIComponent(String(sessionId)),
+          { signal: timeoutSignal() })
         if (!response.ok) return
         const data = await response.json()
         if (data === null || data === undefined || typeof data.enabled !== 'boolean') return
+        // A poll that left before a write and came back after it would undo the
+        // user's own click; a stale answer is dropped instead.
+        if ((writeEpoch.get(sessionId) ?? 0) !== epoch) return
         if (stateCache.get(sessionId) === data.enabled) return
         stateCache.set(sessionId, data.enabled)
         publishState()
@@ -223,10 +241,12 @@ window.__ModuleLoader__.load({
      */
     async function setSessionEnabled(sessionId, value) {
       if (sessionId === undefined || sessionId === null) return false
+      writeEpoch.set(sessionId, (writeEpoch.get(sessionId) ?? 0) + 1)
       try {
         const response = await fetch(STATE_BASE + '/set', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
+          signal: timeoutSignal(),
           body: JSON.stringify({ session: String(sessionId), enabled: value === true, reason: 'manual' }),
         })
         if (!response.ok) return false
