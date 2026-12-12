@@ -720,25 +720,31 @@ export function apply(ctx, config) {
       return
     }
     if (view.active === true) {
-      // Already armed: nothing to log. The one case worth acting on is a
-      // selection that never settled. `pending` means a `/plan` run left a
-      // wanted value that no accepted pre-step committed, so the fold and the
-      // service disagree. Appending the event collapses the fold; the service
-      // keeps its verdict in memory, where only the shipped command reaches it.
+      // The log says active, so no event has to be appended. The model-side
+      // verdict is a different reader though: `planMode` keeps an in-memory
+      // intent that only its own `set()` moves, and a turn that ended right
+      // after an approved plan leaves a stale "off" there while the log still
+      // says on. Running `/plan` collapses that intent, so this is the repair
+      // that keeps automatic plan mode working across a long conversation.
       //
-      // This is the only place the command runs. Doing it on every prompt used
-      // to write a `command/run` + `command/done` pair into the session log for
-      // each message, because the command layer records a run before the
-      // handler decides anything.
-      if (view.pending !== true) return
-      try {
-        session.append('plan/mode', { active: true })
-        trace({ session: key, through, outcome: 'stale-pending-cleared' })
-      } catch (error) {
-        trace({ session: key, through, outcome: 'stale-pending-error', detail: String(error) })
+      // Exactly once per turn: only the claim hook asks for it (the ledger in
+      // `onClaimed` already collapses the repeated claims of one turn), and the
+      // earlier code that also fired from `inserted` and between turns is what
+      // turned one repair per turn into five command pairs per message.
+      if (view.pending === true) {
+        // A selection that never settled: collapsing the fold first keeps the
+        // log and the intent from disagreeing a second time.
+        try {
+          session.append('plan/mode', { active: true })
+          trace({ session: key, through, outcome: 'stale-pending-cleared' })
+        } catch (error) {
+          trace({ session: key, through, outcome: 'stale-pending-error', detail: String(error) })
+          return
+        }
+        reselectPlanOn(agent, key)
         return
       }
-      reselectPlanOn(agent, key)
+      if (allowOpenTurn === true) reselectPlanOn(agent, key)
       return
     }
     if (allowOpenTurn !== true) {
@@ -757,10 +763,10 @@ export function apply(ctx, config) {
       // A narration left over from a `/plan off` a moment ago claims the
       // opposite of the state just written; drop it before the turn reads it.
       dropStaleNarration(agent, key)
-      // No command here: the appended event moves both readers. The service
-      // derives its committed state from this same projection, so logging the
-      // event is enough to arm this turn — and running `/plan` would add a
-      // visible command pair to the log for no gain.
+      // Only the claim hook repairs the intent here, and only when it is the one
+      // arming. The idle hook is followed by that claim, which runs the repair
+      // once for the turn; asking here as well would double it.
+      if (allowOpenTurn === true) reselectPlanOn(agent, key)
     } catch (error) {
       trace({ session: key, through, outcome: 'append-error', detail: String(error) })
       // Keyed per Session: one stuck conversation must not hide the failure for
