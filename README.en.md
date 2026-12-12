@@ -14,7 +14,7 @@ DSH 0.2 ships plan mode: the model explores and designs first, hands the plan to
 
 Two ways, either is fine.
 
-**From npm** (published as `dsh-auto-plan-mode`, currently 0.2.2):
+**From npm** (published as `dsh-auto-plan-mode`, currently 0.2.3):
 
 - `plugin_manager` → `install_bundle` with `target` set to `dsh-auto-plan-mode`.
 
@@ -62,7 +62,8 @@ The reverse notification is started here: set `interopNotifyPort` in the plugin 
 
 ## Compatibility
 
-- `engines.dsh: >=0.2.1-alpha.1`. This is the version the plugin was built and tested against; no other DSH release has been verified.
+- Verified on DSH `0.2.2-rc.5`. On `0.3.0-rc.1` the host contracts this plugin relies on were re-checked, all three shipped test suites pass, and the local state service answers.
+- `engines.dsh: >=0.2.1-alpha.1` is the lower bound, not the only verified release.
 - `react >=18.2.0` as a peer dependency, supplied by the host client.
 
 ## The DSH plan-mode state divergence
