@@ -2,7 +2,7 @@
   "name": "dsh-auto-plan-mode",
   "version": "0.2.1",
   "type": "module",
-  "description": "Enter plan mode automatically for every user message, with a switch in the composer toolbar.",
+  "description": "Enter plan mode automatically for every message that opens a turn, with a switch in the composer toolbar.",
   "license": "MIT",
   "author": "albedo",
   "repository": {

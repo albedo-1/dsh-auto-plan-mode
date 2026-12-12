@@ -1,10 +1,10 @@
 # dsh-auto-plan-mode
 
-**Every message starts in plan mode**, automatically — no more clicking the plan chip before each one. The switch lives in the composer toolbar and is saved per conversation.
+**Every message starts in plan mode**, automatically. No more clicking the plan chip before each one. The switch lives in the composer toolbar and is saved per conversation.
 
-It also repairs a silent failure in the official plan mode: after a plan is approved and the turn ends there, the plan chip stays lit while the model has already lost plan guidance — the "plan mode randomly stopped working" you see in a long conversation. The plugin flattens those two states with the shipped `/plan` command once per turn, before that request is assembled, and never patches DSH itself, so upgrading DSH cannot undo it.
+It also repairs a silent failure in the official plan mode: after a plan is approved and the turn ends there, the plan chip stays lit while the model has already lost plan guidance. That is the "plan mode randomly stopped working" you see in a long conversation. The plugin flattens those two states with the shipped `/plan` command once per turn, before that request is assembled, and never patches DSH itself, so upgrading DSH cannot undo it.
 
-**Where the boundary is:** plan mode is soft guidance. DSH expresses it with one system-prompt section (`plan:policy`) plus an `exit_plan_mode` tool registered on demand — it does not restrict which tools are available (`dsh-sandbox-policy`'s own docs say plan guidance "remains managed by `dsh-plan-mode`'s system section"). So this plugin guarantees that every message really enters plan mode, not that the model will plan before it acts. For hard restrictions, pair it with the sandbox mode and approval policy.
+**Where the boundary is:** plan mode is soft guidance. DSH expresses it with one system-prompt section (`plan:policy`) plus an `exit_plan_mode` tool registered on demand, and it does not restrict which tools are available (`dsh-sandbox-policy`'s own docs say plan guidance "remains managed by `dsh-plan-mode`'s system section"). So this plugin guarantees that every message really enters plan mode, not that the model will plan before it acts. For hard restrictions, pair it with the sandbox mode and approval policy.
 
 DSH 0.2 ships plan mode: the model explores and designs first, hands the plan to you through `exit_plan_mode`, and only executes after you approve. Entering it is manual: you click the plan chip or type `/plan`. The one comparable community plugin, `dsh-plan-switch`, is a one-click `/plan` toggle and is no longer maintained. This plugin does the toggle for you: every human message that opens a new turn begins in the official plan mode, no click, no reminder.
 
@@ -44,7 +44,7 @@ Approving a plan ends plan mode for that task, not for the conversation. The nex
 
 The chip opens a panel above the composer; the panel holds the switch. Turning it off stops automatic entry and also leaves plan mode for the current conversation, so the plan chip goes out. Other conversations are unaffected.
 
-The switch is per conversation and saved in the profile at `plugin-state/dsh-auto-plan-mode/switch-state.json`, so it survives a restart. A conversation that never chose a value follows the default set in **Settings → Plugins → Auto plan mode**. A new conversation has no toolbar before the first message, so change the default there if you want the very first message to skip plan mode.
+The switch is per conversation and saved in the profile at `plugin-state/dsh-auto-plan-mode/switch-state.json`, so it survives a restart. A conversation that never chose a value follows the default set in **Settings → Plugins → Auto plan mode**. To keep the first message out of plan mode, change the default there.
 
 Optional: another plugin can stand this switch down for a conversation while its own approval layer is armed, and restoring it afterwards; a switch you turned off by hand is never overridden. See [Interop](#interop) for the endpoint.
 
@@ -58,7 +58,7 @@ The plugin serves a small loopback API on `127.0.0.1:28602`, so another plugin c
 | `POST /set` with `{"session":"<id>","enabled":false,"reason":"linked"}` | Change the switch; `reason: "linked"` marks it as written by a partner, omitted means the user |
 | `POST /set` with `{"session":"<id>","action":"restore-linked"}` | Undo only a partner-written off state; a switch the user turned off survives |
 
-The reverse notification is started here: set `interopNotifyPort` in the plugin settings, and **any write that turns a conversation's switch on** — a partner's `POST /set` or your own click on the chip — makes the plugin POST `{"session":"s:<id>","enabled":false,"wecom":false}` to that port (`session` carries the internal `s:` prefix used by `switch-state.json`). **Leave it unset and no request is ever made.** A conversation that merely follows the default (on), with no switch written, never triggers it.
+The reverse notification is started here: set `interopNotifyPort` in the plugin settings, and any write that turns a conversation's switch on (a partner's `POST /set` or your own click on the chip) makes the plugin POST `{"session":"s:<id>","enabled":false,"wecom":false}` to that port. `session` carries the internal `s:` prefix used by `switch-state.json`. **Leave it unset and no request is ever made.** A conversation that merely follows the default (on), with no switch written, never triggers it.
 
 ## Compatibility
 
@@ -73,9 +73,9 @@ When a plan is approved and the turn ends immediately afterwards, that commit ne
 
 This plugin works around that instead of patching DSH: it runs the shipped `/plan` command **once per turn**, when the driver claims a message and before that request is assembled, which collapses the stale intent. The command's handler holds the service the plugin cannot reach: `planMode` is composed inside the Agent preset's isolate scope, so none of the contexts this plugin can see expose it, while `commands` is a root service.
 
-Once per turn, not once per message: a later claim in the same turn is skipped by a per-turn ledger. When the folded view also carries an unsettled selection, the plugin appends a `plan/mode` event first and then runs the command.
+A later claim in the same turn is skipped by a per-turn ledger. When the folded view also carries an unsettled selection, the plugin appends a `plan/mode` event first and then runs the command.
 
-The cost is that the command layer records a `command/run` before the handler runs and a `command/done` afterwards, so each turn leaves two events in the session log **and one visible `/plan` command card in the conversation**. That card's text is fixed by the shipped command to "Entering plan mode (applies from the next step)", which is not accurate when nothing changed — the plugin cannot reword it. Skipping the call is not an option: it is the only thing that flattens the stale intent.
+The cost is that the command layer records a `command/run` before the handler runs and a `command/done` afterwards, so each turn leaves two events in the session log and one visible `/plan` command card in the conversation. That card's text is fixed by the shipped command to "Entering plan mode (applies from the next step)".
 
 ## Known limitations
 

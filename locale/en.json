@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Auto plan mode",
-    "description": "Enters plan mode for every message automatically, and repairs the official plan mode when its chip stays lit while the model has lost plan guidance.",
+    "description": "Enters plan mode for every message that opens a turn, and repairs the official plan mode when its chip stays lit while the model has lost plan guidance.",
     "detail": "docs/DETAIL.md"
   }
 }
