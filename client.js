@@ -260,8 +260,9 @@ window.__ModuleLoader__.load({
     /**
      * Start or stop watching one Session.
      *
-     * A poll rather than a one-shot read: arming WeCom stands this switch down
-     * on the Host, and the Host has no push channel back to this page.
+     * A poll rather than a one-shot read: an interop partner can stand this
+     * switch down on the Host, and the Host has no push channel back to this
+     * page.
      *
      * @param sessionId the Session on screen.
      * @param watching true to take a reference, false to release one.

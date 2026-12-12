@@ -142,7 +142,9 @@ export const name = 'dsh-auto-plan-mode'
  */
 export const Config = z === undefined ? undefined : z.object({
   enabled: z.boolean().default(true).volatile()
-    .description('新对话的默认值：每条用户消息都自动进入计划模式。单个对话可用输入框的「自动计划」开关单独覆盖；企微开关打开时本对话的自动计划会自动关闭。'),
+    .description('新对话的默认值：每条用户消息都自动进入计划模式。单个对话可用输入框的「自动计划」开关单独覆盖。'),
+  interopNotifyPort: z.number().default(0).volatile()
+    .description('可选：某个对话开启自动计划时，向本机这个端口发送一次退出通知，供外部审批类插件联动，避免两套确认叠在一起。0 表示不通知。'),
 })
 
 /**
@@ -225,9 +227,10 @@ export function apply(ctx, config) {
    * Session now. An absent key falls back to the plugin-wide default, so a
    * fresh conversation still enters plan mode automatically.
    *
-   * Each entry also records who wrote it. The WeCom plugin stands this switch
-   * down when remote approval is armed, and that linkage has to be reversible
-   * without ever overriding a choice the user made by hand.
+   * Each entry also records who wrote it. An interop partner — a remote-approval
+   * plugin, say — stands this switch down while its own layer is armed, and that
+   * linkage has to be reversible without ever overriding a choice the user made
+   * by hand.
    */
   const enabledByKey = new Map()
 
@@ -238,12 +241,27 @@ export function apply(ctx, config) {
   let lastStateSyncMs = 0
 
   /**
+   * Read one config field, unwrapping the Loader's volatile reference.
+   * @param fieldName the exported config key.
+   * @returns the current value, or undefined when the field is absent.
+   */
+  const readConfig = (fieldName) => {
+    const raw = config === undefined || config === null ? undefined : config[fieldName]
+    return isVolatileRef(raw) ? raw.get() : raw
+  }
+
+  /**
    * @returns the plugin-wide default for a Session that never chose a value.
    */
-  const defaultEnabled = () => {
-    const raw = config === undefined || config === null ? undefined : config.enabled
-    const value = isVolatileRef(raw) ? raw.get() : raw
-    return value === false ? false : true
+  const defaultEnabled = () => readConfig('enabled') !== false
+
+  /**
+   * @returns the loopback port an interop partner listens on, or 0 for none.
+   */
+  const interopPort = () => {
+    const raw = readConfig('interopNotifyPort')
+    const port = typeof raw === 'number' ? raw : Number.parseInt(String(raw ?? ''), 10)
+    return Number.isFinite(port) && port > 0 && port < 65536 ? port : 0
   }
 
   const sessionKeyOf = (agent) => {
@@ -286,7 +304,9 @@ export function apply(ctx, config) {
   const adoptState = (data) => {
     if (data === null || typeof data !== 'object') return
     const reasons = data.reasons !== null && typeof data.reasons === 'object' ? data.reasons : {}
-    const reasonOf = (key) => (reasons[key] === 'wecom' ? 'wecom' : 'manual')
+    // `linked` marks provenance written by an interop partner; `wecom` is the
+    // pre-1.0 spelling of the same thing and stays readable.
+    const reasonOf = (key) => (reasons[key] === 'linked' || reasons[key] === 'wecom' ? 'linked' : 'manual')
     if (Array.isArray(data.off)) {
       for (const key of data.off) {
         if (typeof key === 'string' && key !== '') enabledByKey.set(key, { value: false, reason: reasonOf(key) })
@@ -342,7 +362,7 @@ export function apply(ctx, config) {
   /**
    * Persist the switches.
    *
-   * `reasons` only records entries the WeCom linkage wrote; everything absent
+   * `reasons` only records entries an interop partner wrote; everything absent
    * from it is a user choice, which keeps the older on/off-only readers working.
    */
   const saveState = () => {
@@ -352,7 +372,7 @@ export function apply(ctx, config) {
       const reasons = {}
       for (const [key, entry] of enabledByKey) {
         ;(entry.value === true ? on : off).push(key)
-        if (entry.reason === 'wecom') reasons[key] = 'wecom'
+        if (entry.reason === 'linked') reasons[key] = 'linked'
       }
       mkdirSync(STATE_DIR, { recursive: true })
       writeFileSync(
@@ -379,21 +399,29 @@ export function apply(ctx, config) {
   }
 
   /**
-   * Stand the WeCom switch down for one Session.
+   * Tell an interop partner that this Session no longer needs its approval.
    *
-   * Arming automatic plan mode makes remote approval redundant — both would ask
-   * the same question twice — so this is the reverse of the WeCom plugin's own
-   * link. Only the enable direction calls it, so the two plugins cannot
-   * ping-pong. Fire-and-forget: a missing WeCom plugin must not break this one.
+   * Arming automatic plan mode makes a second approval layer redundant — both
+   * would ask the same question twice — so the plugin notifies the configured
+   * partner port once, in the enable direction only, so the two cannot
+   * ping-pong. The port is opt-in: with no port configured this does nothing,
+   * which is why an installation without a partner pays no cost and cannot
+   * knock on some unrelated local service.
+   *
+   * Fire-and-forget: a missing partner must not break this plugin.
    *
    * @param key the Session key, already prefixed.
    */
-  const standDownWecom = (key) => {
+  const notifyLinkedPlugin = (key) => {
+    const port = interopPort()
+    if (port === 0) return
     try {
-      void fetch('http://127.0.0.1:28601/set', {
+      // `enabled: false` is the documented field; `wecom: false` is kept so an
+      // older partner that keys on it keeps working.
+      void fetch('http://127.0.0.1:' + port + '/set', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ session: key, wecom: false }),
+        body: JSON.stringify({ session: key, enabled: false, wecom: false }),
       }).catch(() => {})
     } catch (error) {
       void error
@@ -430,22 +458,23 @@ export function apply(ctx, config) {
           const payload = JSON.parse(body === '' ? '{}' : body)
           const key = normalizeKey(payload.session)
           if (key !== undefined && payload.action === 'restore-linked') {
-            // The WeCom plugin calls this when remote approval is turned off.
+            // An interop partner calls this when its own layer is turned off.
             // Only the state that linkage wrote itself is restored: a switch
             // the user turned off by hand survives the round trip.
             const entry = enabledByKey.get(key)
-            if (entry !== undefined && entry.reason === 'wecom') {
+            if (entry !== undefined && entry.reason === 'linked') {
               enabledByKey.delete(key)
               saveState()
             }
           } else if (key !== undefined && (payload.enabled === true || payload.enabled === false)) {
             const next = payload.enabled === true
-            const reason = payload.reason === 'wecom' ? 'wecom' : 'manual'
+            const reason = payload.reason === 'linked' || payload.reason === 'wecom' ? 'linked' : 'manual'
             enabledByKey.set(key, { value: next, reason })
             saveState()
-            // Arming automatic plan mode stands remote approval down for this
-            // conversation; the opposite direction is the WeCom plugin's job.
-            if (next) standDownWecom(key)
+            // Arming automatic plan mode stands a redundant approval layer down
+            // for this conversation; the opposite direction belongs to that
+            // partner, which drives it through `restore-linked`.
+            if (next) notifyLinkedPlugin(key)
           }
           res.writeHead(200, { 'content-type': 'application/json' })
           res.end(JSON.stringify({ enabled: isEnabled(key) }))

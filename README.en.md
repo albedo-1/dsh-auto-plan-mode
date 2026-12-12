@@ -42,7 +42,19 @@ The chip opens a panel above the composer; the panel holds the switch. Turning i
 
 The switch is per conversation and saved in the profile at `plugin-state/dsh-auto-plan-mode/switch-state.json`, so it survives a restart. A conversation that never chose a value follows the default set in **Settings → Plugins → Auto plan mode**. A new conversation has no toolbar before the first message, so change the default there if you want the very first message to skip plan mode.
 
-Optional: if you also run the WeCom remote-approval plugin, enabling remote approval stands this switch down for that conversation and disabling it restores the switch; a switch you turned off by hand is never overridden. That plugin is not part of this repository.
+Optional: another plugin can stand this switch down for a conversation while its own approval layer is armed, and restoring it afterwards; a switch you turned off by hand is never overridden. See [Interop](#interop) for the endpoint.
+
+## Interop
+
+The plugin serves a small loopback API on `127.0.0.1:28602`, so another plugin can read or control the automatic plan-mode switch of one conversation. The intended use is a remote-approval plugin that steps this switch aside while its own confirmation layer is armed, so the same question is never asked twice.
+
+| Request | Effect |
+|---|---|
+| `GET /state?session=<id>` | Returns `{"enabled":true}` or `{"enabled":false}` |
+| `POST /set` with `{"session":"<id>","enabled":false,"reason":"linked"}` | Change the switch; `reason: "linked"` marks it as written by a partner, omitted means the user |
+| `POST /set` with `{"session":"<id>","action":"restore-linked"}` | Undo only a partner-written off state; a switch the user turned off survives |
+
+The reverse notification is started here: set `interopNotifyPort` in the plugin settings and arming automatic plan mode POSTs `{"session":"<id>","enabled":false,"wecom":false}` to that port. **Leave it unset and no request is ever made**, so an installation without a partner is never disturbed.
 
 ## Compatibility
 
