@@ -31,7 +31,7 @@ window.__ModuleLoader__.load({
       'chip.on.title': '本对话会自动计划 — 点击打开设置',
       'chip.off.title': '本对话不自动计划 — 点击打开设置',
       'panel.title': '自动计划',
-      'panel.desc': '每条消息都会先进入计划模式；你批准计划后才会执行。',
+      'panel.desc': '每条开启新回合的消息都会先进入计划模式；你批准计划后才会执行。',
       'panel.on': '已开启',
       'panel.off': '已关闭',
       'panel.scope': '仅对本对话生效。',
@@ -45,7 +45,7 @@ window.__ModuleLoader__.load({
       'chip.on.title': 'Auto plan is on for this conversation — click to open settings',
       'chip.off.title': 'Auto plan is off for this conversation — click to open settings',
       'panel.title': 'Auto plan',
-      'panel.desc': 'Every message starts in plan mode; the plan runs after you approve it.',
+      'panel.desc': 'Every message that opens a new turn starts in plan mode; the plan runs after you approve it.',
       'panel.on': 'On',
       'panel.off': 'Off',
       'panel.scope': 'Applies to this conversation only.',
@@ -531,19 +531,36 @@ window.__ModuleLoader__.load({
       }, 'dsh-auto-plan-mode: panel dismissal')
 
       /**
+       * Read a remote command result.
+       *
+       * A missing command means plan mode is not composed in this installation,
+       * which needs no exit — that is a success, not a failure. When the command
+       * did run, its own verdict is `value.result.kind`; the envelope's `ok`
+       * only says the remote call arrived.
+       *
+       * @param result the `ctx.remote.commands.execute` envelope, or undefined.
+       * @returns whether the conversation is out of plan mode.
+       */
+      function commandSucceeded(result) {
+        if (result === undefined || result === null) return true
+        if (result.ok !== true) return false
+        const settled = result.value
+        if (settled === null || typeof settled !== 'object') return true
+        const inner = settled.result
+        if (inner === null || typeof inner !== 'object') return true
+        return inner.kind !== 'error'
+      }
+
+      /**
        * Leave plan mode for one Session through the shipped command, the same
-       * path the composer plan chip uses. A missing command means plan mode is
-       * not composed here, which needs no exit.
+       * path the composer plan chip uses.
        * @param sessionId the Session whose plan mode should end.
        * @returns whether the Session is (or already was) out of plan mode.
        */
       const exitPlanMode = async (sessionId) => {
         if (sessionId === undefined || sessionId === null) return true
         try {
-          const result = await ctx.remote.commands.execute(sessionId, '/plan off', [])
-          if (result === undefined || result === null) return true
-          if (result.ok !== true) return false
-          return result.value !== undefined
+          return commandSucceeded(await ctx.remote.commands.execute(sessionId, '/plan off', []))
         } catch {
           return false
         }

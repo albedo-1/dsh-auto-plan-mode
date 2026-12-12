@@ -4,6 +4,8 @@
 
 It also repairs a silent failure in the official plan mode: after a plan is approved and the turn ends there, the plan chip stays lit while the model has already lost plan guidance — the "plan mode randomly stopped working" you see in a long conversation. The plugin flattens those two states with the shipped `/plan` command once per turn, before that request is assembled, and never patches DSH itself, so upgrading DSH cannot undo it.
 
+**Where the boundary is:** plan mode is soft guidance. DSH expresses it with one system-prompt section (`plan:policy`) plus an `exit_plan_mode` tool registered on demand — it does not restrict which tools are available (`dsh-sandbox-policy`'s own docs say plan guidance "remains managed by `dsh-plan-mode`'s system section"). So this plugin guarantees that every message really enters plan mode, not that the model will plan before it acts. For hard restrictions, pair it with the sandbox mode and approval policy.
+
 DSH 0.2 ships plan mode: the model explores and designs first, hands the plan to you through `exit_plan_mode`, and only executes after you approve. Entering it is manual: you click the plan chip or type `/plan`. The one comparable community plugin, `dsh-plan-switch`, is a one-click `/plan` toggle and is no longer maintained. This plugin does the toggle for you: every human message that opens a new turn begins in the official plan mode, no click, no reminder.
 
 ![The Auto plan chip in the composer toolbar](docs/composer.png)
@@ -56,7 +58,7 @@ The plugin serves a small loopback API on `127.0.0.1:28602`, so another plugin c
 | `POST /set` with `{"session":"<id>","enabled":false,"reason":"linked"}` | Change the switch; `reason: "linked"` marks it as written by a partner, omitted means the user |
 | `POST /set` with `{"session":"<id>","action":"restore-linked"}` | Undo only a partner-written off state; a switch the user turned off survives |
 
-The reverse notification is started here: set `interopNotifyPort` in the plugin settings, and when **a partner turns a conversation's switch on through `POST /set`** the plugin POSTs `{"session":"s:<id>","enabled":false,"wecom":false}` to that port (`session` carries the internal `s:` prefix used by `switch-state.json`). **Leave it unset and no request is ever made.** A conversation that merely follows the default (on) never triggers it.
+The reverse notification is started here: set `interopNotifyPort` in the plugin settings, and **any write that turns a conversation's switch on** — a partner's `POST /set` or your own click on the chip — makes the plugin POST `{"session":"s:<id>","enabled":false,"wecom":false}` to that port (`session` carries the internal `s:` prefix used by `switch-state.json`). **Leave it unset and no request is ever made.** A conversation that merely follows the default (on), with no switch written, never triggers it.
 
 ## Compatibility
 
@@ -73,12 +75,12 @@ This plugin works around that instead of patching DSH: it runs the shipped `/pla
 
 Once per turn, not once per message: a later claim in the same turn is skipped by a per-turn ledger. When the folded view also carries an unsettled selection, the plugin appends a `plan/mode` event first and then runs the command.
 
-The cost is that the command layer records a `command/run` before the handler runs and a `command/done` afterwards, so each turn leaves two events in the session log.
+The cost is that the command layer records a `command/run` before the handler runs and a `command/done` afterwards, so each turn leaves two events in the session log **and one visible `/plan` command card in the conversation**. That card's text is fixed by the shipped command to "Entering plan mode (applies from the next step)", which is not accurate when nothing changed — the plugin cannot reword it. Skipping the call is not an option: it is the only thing that flattens the stale intent.
 
 ## Known limitations
 
-- Plan mode is soft guidance. It constrains the model through the system prompt but does not restrict which tools are available. Combine it with the sandbox mode and approval policy for real restrictions.
-- A message sent while a turn is running (steering) does not re-enter plan mode. Only messages that open a new turn do, including a follow-up sent right after you approved a plan.
+- Plan mode is soft guidance, by design of DSH itself: a system-prompt section plus an `exit_plan_mode` tool, with no restriction on which tools are available. This plugin guarantees that every message enters plan mode, not that the model plans before acting. Combine it with the sandbox mode and approval policy for real restrictions.
+- A message sent while a turn is running (steering) does not re-enter plan mode. Only messages that open a new turn do, including a follow-up sent right after you approved a plan. Exception: a turn opened by a goal round or a scheduled task is not recorded in the ledger, so a steer inside it does arm plan mode.
 - After a plan approval that ends the turn, the plan chip can stay lit while the model receives no plan guidance. The plugin collapses that divergence on its own; if you still see it, type `/plan` in that conversation or toggle the plan chip off and on. Details: [The DSH plan-mode state divergence](#the-dsh-plan-mode-state-divergence).
 
 ## Uninstall

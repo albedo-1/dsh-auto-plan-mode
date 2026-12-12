@@ -42,7 +42,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 
 /**
  * Loopback endpoint the composer switch talks to.
@@ -195,7 +195,8 @@ export function apply(ctx, config) {
    * The host writes no log file of its own, so a silent skip is otherwise
    * invisible: this trail is what tells a user (or a later debugging session)
    * which check stopped an arming attempt. Best-effort by construction — a
-   * diagnostic must never break the feature — and capped at 40 kept lines.
+   * diagnostic must never break the feature — and the file is trimmed to its
+   * last 20 lines once it grows past 64 KB.
    *
    * @param record short JSON-serializable facts about the decision.
    */
@@ -319,18 +320,41 @@ export function apply(ctx, config) {
     }
   }
 
+  /**
+   * Parse the state file without touching the live map.
+   *
+   * Kept separate so a caller can decide what a damaged document means. A
+   * half-written file (two Desktop instances share one profile) must not be
+   * read as "no switches": that would silently re-enable every conversation the
+   * user had turned off.
+   *
+   * @returns the parsed document, or undefined when it is absent or unreadable.
+   */
+  const parseStateFile = () => {
+    try {
+      const parsed = JSON.parse(readFileSync(STATE_FILE, 'utf8'))
+      return parsed !== null && typeof parsed === 'object' ? parsed : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** @returns the file's mtime, or 0 when it is missing. */
+  const statStateFile = () => {
+    try {
+      return statSync(STATE_FILE).mtimeMs
+    } catch {
+      return 0
+    }
+  }
+
   /** Read the state file, tolerating a first run and a malformed document. */
   const readStateFile = () => {
-    try {
-      adoptState(JSON.parse(readFileSync(STATE_FILE, 'utf8')))
-    } catch {
-      /* first run, or unreadable: the defaults stand */
-    }
-    try {
-      lastStateMtimeMs = statSync(STATE_FILE).mtimeMs
-    } catch {
-      lastStateMtimeMs = 0
-    }
+    const parsed = parseStateFile()
+    // Only adopt a readable document: an empty map is the right answer for a
+    // first run, not for a file that exists and failed to parse.
+    if (parsed !== undefined) adoptState(parsed)
+    lastStateMtimeMs = statStateFile()
   }
 
   const loadState = () => {
@@ -355,8 +379,16 @@ export function apply(ctx, config) {
       /* the file is gone; the in-memory map stays authoritative */
       return
     }
+    const parsed = parseStateFile()
+    if (parsed === undefined) {
+      // Half-written or damaged: keep serving what this instance already knows,
+      // and remember the mtime so a broken file is not re-parsed on every read.
+      lastStateMtimeMs = statStateFile()
+      return
+    }
     enabledByKey.clear()
-    readStateFile()
+    adoptState(parsed)
+    lastStateMtimeMs = statStateFile()
   }
 
   /**
@@ -375,16 +407,17 @@ export function apply(ctx, config) {
         if (entry.reason === 'linked') reasons[key] = 'linked'
       }
       mkdirSync(STATE_DIR, { recursive: true })
+      // Write beside the target and rename over it. A direct write truncates
+      // first, so another instance reading at that instant sees a short file;
+      // the rename is atomic, so a reader sees either the old or the new copy.
+      const temporary = STATE_FILE + '.tmp'
       writeFileSync(
-        STATE_FILE,
+        temporary,
         JSON.stringify({ on, off, reasons, updatedAt: new Date().toISOString() }, null, 2),
         'utf8',
       )
-      try {
-        lastStateMtimeMs = statSync(STATE_FILE).mtimeMs
-      } catch {
-        lastStateMtimeMs = 0
-      }
+      renameSync(temporary, STATE_FILE)
+      lastStateMtimeMs = statStateFile()
     } catch (error) {
       warnOnce('save switch state', error)
     }
@@ -606,9 +639,8 @@ export function apply(ctx, config) {
     Promise.resolve(pending).then(
       (value) => {
         // Every success verdict settles with the same wording, so the text
-        // cannot tell `noop` from `queued`. This call is only made when the fold
-        // shows an unsettled selection, which is rare enough that recording it
-        // is the point rather than noise.
+        // cannot tell `noop` from `queued`; the recorded line is a record of the
+        // repair, not a claim that the state changed.
         trace({ session: key, outcome: 'command-ok', value: describeCommandResult(value) })
       },
       (error) => {
@@ -719,6 +751,15 @@ export function apply(ctx, config) {
         'the plan-mode projection is not registered, so automatic plan mode cannot confirm the current state')
       return
     }
+    // A narration queued by a `/plan off` claims the opposite of what this
+    // message is about to do, so it is dropped before the turn reads it.
+    //
+    // It has to happen here, ahead of every early return. The claim hook runs
+    // after `inbox.claim()` has already spliced the message out of the queue,
+    // and `remove()` cannot reach it there — so a prompt queued behind a running
+    // turn would otherwise keep the "switched back to the default mode" notice
+    // and the model would follow it.
+    dropStaleNarration(agent, key)
     if (view.active === true) {
       // The log says active, so no event has to be appended. The model-side
       // verdict is a different reader though: `planMode` keeps an in-memory
@@ -760,9 +801,6 @@ export function apply(ctx, config) {
     try {
       session.append('plan/mode', { active: true })
       trace({ session: key, through, outcome: 'armed' })
-      // A narration left over from a `/plan off` a moment ago claims the
-      // opposite of the state just written; drop it before the turn reads it.
-      dropStaleNarration(agent, key)
       // Only the claim hook repairs the intent here, and only when it is the one
       // arming. The idle hook is followed by that claim, which runs the repair
       // once for the turn; asking here as well would double it.
@@ -854,6 +892,11 @@ export function apply(ctx, config) {
         }
         if (armedTurn.get(key) === turn) return
         pruneArmedTurns()
+        // Re-insert rather than overwrite: `set` on an existing key keeps the old
+        // insertion order, so a long-lived conversation would look like the
+        // oldest entry and be pruned first — and re-arming mid-turn is exactly
+        // what this ledger exists to prevent.
+        armedTurn.delete(key)
         armedTurn.set(key, turn)
         enablePlanMode(agent, 'agent/inbox/claimed', true)
       } catch (error) {
