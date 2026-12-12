@@ -14,7 +14,7 @@
 
 两种方式任选其一。
 
-**从 npm**（已发布为 `dsh-auto-plan-mode`，当前版本 0.2.1）：
+**从 npm**（已发布为 `dsh-auto-plan-mode`，当前版本 0.2.2）：
 
 - `plugin_manager` → `install_bundle`，`target` 填 `dsh-auto-plan-mode`。
 
